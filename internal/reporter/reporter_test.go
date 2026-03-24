@@ -177,3 +177,75 @@ func TestSummary_Empty(t *testing.T) {
 		t.Errorf("expected (0,0), got (%d,%d)", w, e)
 	}
 }
+
+// TestReportJSON_ActualTags verifies that actual_tags is populated in JSON
+// output for KindTagNotFound findings.
+func TestReportJSON_ActualTags(t *testing.T) {
+	findings := []checker.Finding{
+		{
+			Severity:     checker.SeverityError,
+			Kind:         checker.KindTagNotFound,
+			Repo:         "org/project",
+			WorkflowFile: "ci.yml",
+			Line:         15,
+			ActionOwner:  "actions",
+			ActionRepo:   "checkout",
+			Ref:          "aaaa000000000000000000000000000000000001",
+			ActualTags:   []string{"v4.1.1", "v4.1.0"},
+			Message:      `action actions/checkout: version tag "v4" not found in repo; SHA is tagged as v4.1.1, v4.1.0`,
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := Report(&buf, findings, FormatJSON); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var out jsonOutput
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		t.Fatalf("JSON decode error: %v\noutput: %s", err, buf.String())
+	}
+
+	if len(out.Findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(out.Findings))
+	}
+	f := out.Findings[0]
+	if f.Kind != string(checker.KindTagNotFound) {
+		t.Errorf("Kind: got %q, want %q", f.Kind, checker.KindTagNotFound)
+	}
+	if len(f.ActualTags) != 2 {
+		t.Fatalf("ActualTags: expected 2, got %d: %v", len(f.ActualTags), f.ActualTags)
+	}
+	if f.ActualTags[0] != "v4.1.1" || f.ActualTags[1] != "v4.1.0" {
+		t.Errorf("ActualTags: got %v, want [v4.1.1 v4.1.0]", f.ActualTags)
+	}
+}
+
+// TestReportText_ActualTags verifies that actual_tags are appended to the text
+// output line for KindTagNotFound findings.
+func TestReportText_ActualTags(t *testing.T) {
+	findings := []checker.Finding{
+		{
+			Severity:     checker.SeverityError,
+			Kind:         checker.KindTagNotFound,
+			Repo:         "org/project",
+			WorkflowFile: "ci.yml",
+			Line:         15,
+			ActionOwner:  "actions",
+			ActionRepo:   "checkout",
+			Ref:          "aaaa000000000000000000000000000000000001",
+			ActualTags:   []string{"v4.1.1", "v4.1.0"},
+			Message:      `action actions/checkout: version tag "v4" not found in repo; SHA is tagged as v4.1.1, v4.1.0`,
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := Report(&buf, findings, FormatText); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "SHA is tagged as: v4.1.1, v4.1.0") {
+		t.Errorf("expected '(SHA is tagged as: v4.1.1, v4.1.0)' in output; got:\n%s", out)
+	}
+}

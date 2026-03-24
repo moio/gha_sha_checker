@@ -158,6 +158,47 @@ func (c *Client) ResolveTagToCommitSHA(owner, repo, tag string) (string, error) 
 	return "", fmt.Errorf("resolve tag %s/%s@%s: unexpected object type %q", owner, repo, tag, ref.Object.Type)
 }
 
+// FindTagsForCommit returns the names of all tags in the repository whose
+// commit SHA equals sha. The /repos/{owner}/{repo}/tags endpoint returns the
+// commit SHA for both lightweight and annotated tags (GitHub dereferences
+// annotated tags automatically), so no further API calls are needed.
+//
+// An empty slice (and nil error) is returned when no tags point to the SHA.
+func (c *Client) FindTagsForCommit(owner, repo, sha string) ([]string, error) {
+	var matching []string
+	page := 1
+	for {
+		url := fmt.Sprintf("%s/repos/%s/%s/tags?per_page=100&page=%d", c.baseURL, owner, repo, page)
+		body, err := c.get(url)
+		if err != nil {
+			return nil, err
+		}
+
+		var tags []struct {
+			Name   string `json:"name"`
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}
+		if err := json.Unmarshal(body, &tags); err != nil {
+			return nil, fmt.Errorf("find tags for commit %s/%s@%s: %w", owner, repo, sha, err)
+		}
+		if len(tags) == 0 {
+			break
+		}
+		for _, t := range tags {
+			if t.Commit.SHA == sha {
+				matching = append(matching, t.Name)
+			}
+		}
+		if len(tags) < 100 {
+			break
+		}
+		page++
+	}
+	return matching, nil
+}
+
 // dereferenceTagObject fetches a tag object and returns its underlying commit SHA.
 func (c *Client) dereferenceTagObject(owner, repo, tag, tagSHA string) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/git/tags/%s", c.baseURL, owner, repo, tagSHA)

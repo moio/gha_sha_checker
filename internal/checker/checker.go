@@ -41,8 +41,13 @@ type FindingKind string
 const (
 	// KindTagOnly means the action is pinned to a version tag without a SHA.
 	KindTagOnly FindingKind = "tag_only"
-	// KindVersionMismatch means the SHA does not match the annotated version tag.
+	// KindVersionMismatch means the SHA does not match the annotated version tag
+	// (the tag exists in the repo but resolves to a different commit).
 	KindVersionMismatch FindingKind = "version_mismatch"
+	// KindTagNotFound means the version comment tag does not exist in the action
+	// repo at all. ActualTags on the Finding lists what tags the SHA does have,
+	// which helps distinguish a stale comment from a suspicious substitution.
+	KindTagNotFound FindingKind = "tag_not_found"
 	// KindOrphanedCommit means the SHA is not reachable from any branch or tag.
 	KindOrphanedCommit FindingKind = "orphaned_commit"
 )
@@ -57,7 +62,12 @@ type Finding struct {
 	ActionOwner  string
 	ActionRepo   string
 	Ref          string
-	Message      string
+	// ActualTags holds the tag names that point to Ref in the action's repo.
+	// Populated for KindTagNotFound findings so callers can see whether the SHA
+	// is legitimately tagged under a different name (stale comment) or has no
+	// tags at all (potentially suspicious).
+	ActualTags []string
+	Message    string
 }
 
 // GitHubClient is the interface the checker uses to call the GitHub API.
@@ -67,6 +77,8 @@ type GitHubClient interface {
 	FetchWorkflowFile(owner, repo, filename string) ([]byte, error)
 	ResolveTagToCommitSHA(owner, repo, tag string) (string, error)
 	IsCommitReachable(owner, repo, sha string) (bool, error)
+	// FindTagsForCommit returns tag names in the action repo that point to sha.
+	FindTagsForCommit(owner, repo, sha string) ([]string, error)
 }
 
 // Checker scans GitHub repositories for action security violations.
@@ -174,6 +186,15 @@ func briefMessage(f Finding) string {
 		return "pinned to " + f.Ref + " (not a SHA)"
 	case KindVersionMismatch:
 		return "SHA/tag mismatch"
+	case KindTagNotFound:
+		if len(f.ActualTags) > 0 {
+			tags := strings.Join(f.ActualTags, ", ")
+			if len(f.ActualTags) > 3 {
+				tags = strings.Join(f.ActualTags[:3], ", ") + ", ..."
+			}
+			return "tag not found; SHA is tagged as " + tags
+		}
+		return "tag not found in repo"
 	case KindOrphanedCommit:
 		return "orphaned commit 🚨"
 	default:
@@ -402,27 +423,40 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 		return findings, nil
 
 	case parser.RefTypeSHA:
-		// Check 1: version comment mismatch.
+		// Check 1: version comment mismatch / missing tag.
 		if ref.VersionComment != "" {
 			tagSHA, err := c.client.ResolveTagToCommitSHA(ref.Owner, ref.Repo, ref.VersionComment)
 			if err != nil {
 				if !github.IsNotFound(err) {
 					return nil, fmt.Errorf("resolve tag %s/%s@%s: %w", ref.Owner, ref.Repo, ref.VersionComment, err)
 				}
-				// Tag not found — treat as mismatch (can't verify).
+				// The version comment tag does not exist in the action repo at all.
+				// Look up what tags (if any) the SHA actually has so the user can
+				// tell whether this is a stale comment or something more suspicious.
+				actualTags, _ := c.client.FindTagsForCommit(ref.Owner, ref.Repo, ref.Ref)
+				var msg string
+				if len(actualTags) > 0 {
+					msg = fmt.Sprintf(
+						"action %s/%s: version tag %q not found in repo; SHA is tagged as %s",
+						ref.Owner, ref.Repo, ref.VersionComment, strings.Join(actualTags, ", "),
+					)
+				} else {
+					msg = fmt.Sprintf(
+						"action %s/%s: version tag %q not found in repo and SHA has no known tags",
+						ref.Owner, ref.Repo, ref.VersionComment,
+					)
+				}
 				findings = append(findings, Finding{
 					Severity:     SeverityError,
-					Kind:         KindVersionMismatch,
+					Kind:         KindTagNotFound,
 					Repo:         ownerRepo,
 					WorkflowFile: ref.WorkflowFile,
 					Line:         ref.Line,
 					ActionOwner:  ref.Owner,
 					ActionRepo:   ref.Repo,
 					Ref:          ref.Ref,
-					Message: fmt.Sprintf(
-						"action %s/%s: version comment %q tag not found in repository",
-						ref.Owner, ref.Repo, ref.VersionComment,
-					),
+					ActualTags:   actualTags,
+					Message:      msg,
 				})
 			} else if tagSHA != ref.Ref {
 				findings = append(findings, Finding{

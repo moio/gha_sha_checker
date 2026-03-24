@@ -16,6 +16,7 @@ type mockClient struct {
 	reachable       map[string]bool     // "owner/repo@sha" → reachable
 	tagErr          map[string]error    // "owner/repo@tag" → error
 	reachableErr    map[string]error    // "owner/repo@sha" → error
+	commitTags      map[string][]string // "owner/repo@sha" → tag names
 }
 
 func (m *mockClient) ListWorkflowFiles(owner, repo string) ([]string, error) {
@@ -58,6 +59,11 @@ func (m *mockClient) IsCommitReachable(owner, repo, sha string) (bool, error) {
 		return false, nil
 	}
 	return r, nil
+}
+
+func (m *mockClient) FindTagsForCommit(owner, repo, sha string) ([]string, error) {
+	key := owner + "/" + repo + "@" + sha
+	return m.commitTags[key], nil
 }
 
 func TestCheckRef_TagOnly(t *testing.T) {
@@ -438,5 +444,106 @@ func TestScanRepo_InvalidFormat(t *testing.T) {
 	_, err := chk.ScanRepo("noslash")
 	if err == nil {
 		t.Fatal("expected error for invalid format, got nil")
+	}
+}
+
+// TestCheckRef_TagNotFound_WithActualTags tests that when the version comment
+// tag doesn't exist in the repo but the SHA has other tags, a KindTagNotFound
+// finding is emitted with ActualTags populated.
+func TestCheckRef_TagNotFound_WithActualTags(t *testing.T) {
+	const sha = "1111222233334444555566667777888899990000"
+	mc := &mockClient{
+		workflowFiles: map[string][]string{
+			"owner/repo": {"ci.yml"},
+		},
+		workflowContent: map[string][]byte{
+			"owner/repo/ci.yml": []byte(`
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@` + sha + ` # v4
+`),
+		},
+		// tagSHAs has no entry for actions/checkout@v4 → ResolveTagToCommitSHA returns 404
+		reachable: map[string]bool{
+			"actions/checkout@" + sha: true,
+		},
+		commitTags: map[string][]string{
+			"actions/checkout@" + sha: {"v4.1.1", "v4.1.0"},
+		},
+	}
+
+	chk := New(mc, 1)
+	findings, err := chk.ScanRepo("owner/repo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var tagNotFound []Finding
+	for _, f := range findings {
+		if f.Kind == KindTagNotFound {
+			tagNotFound = append(tagNotFound, f)
+		}
+	}
+	if len(tagNotFound) != 1 {
+		t.Fatalf("expected 1 tag_not_found finding, got %d total findings: %+v", len(findings), findings)
+	}
+	f := tagNotFound[0]
+	if f.Severity != SeverityError {
+		t.Errorf("Severity: got %v, want error", f.Severity)
+	}
+	if len(f.ActualTags) != 2 {
+		t.Errorf("ActualTags: got %v, want [v4.1.1 v4.1.0]", f.ActualTags)
+	}
+	if f.ActualTags[0] != "v4.1.1" || f.ActualTags[1] != "v4.1.0" {
+		t.Errorf("ActualTags: got %v, want [v4.1.1 v4.1.0]", f.ActualTags)
+	}
+}
+
+// TestCheckRef_TagNotFound_NoActualTags tests that when neither the version
+// comment tag nor any other tag points to the SHA, a KindTagNotFound finding
+// is emitted with an empty ActualTags slice.
+func TestCheckRef_TagNotFound_NoActualTags(t *testing.T) {
+	const sha = "aaaa111122223333444455556666777788889999"
+	mc := &mockClient{
+		workflowFiles: map[string][]string{
+			"owner/repo": {"ci.yml"},
+		},
+		workflowContent: map[string][]byte{
+			"owner/repo/ci.yml": []byte(`
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@` + sha + ` # v4
+`),
+		},
+		// tagSHAs has no entry for actions/checkout@v4 → ResolveTagToCommitSHA returns 404
+		reachable: map[string]bool{
+			"actions/checkout@" + sha: true,
+		},
+		// commitTags has no entry → FindTagsForCommit returns nil
+	}
+
+	chk := New(mc, 1)
+	findings, err := chk.ScanRepo("owner/repo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var tagNotFound []Finding
+	for _, f := range findings {
+		if f.Kind == KindTagNotFound {
+			tagNotFound = append(tagNotFound, f)
+		}
+	}
+	if len(tagNotFound) != 1 {
+		t.Fatalf("expected 1 tag_not_found finding, got %d total findings: %+v", len(findings), findings)
+	}
+	f := tagNotFound[0]
+	if f.Severity != SeverityError {
+		t.Errorf("Severity: got %v, want error", f.Severity)
+	}
+	if len(f.ActualTags) != 0 {
+		t.Errorf("ActualTags: expected empty, got %v", f.ActualTags)
 	}
 }

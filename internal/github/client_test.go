@@ -315,3 +315,79 @@ func TestFetchWorkflowFile_NewlineInBase64(t *testing.T) {
 		t.Errorf("content mismatch: got len=%d, want len=%d", len(got), len(content))
 	}
 }
+
+// TestFindTagsForCommit verifies that FindTagsForCommit returns only the tag
+// names whose commit SHA matches the requested SHA.
+func TestFindTagsForCommit(t *testing.T) {
+	const targetSHA = "aaaa000000000000000000000000000000000001"
+	const otherSHA = "bbbb000000000000000000000000000000000002"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/owner/repo/tags", func(w http.ResponseWriter, r *http.Request) {
+		tags := []struct {
+			Name   string `json:"name"`
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}{
+			{Name: "v4.1.1", Commit: struct {
+				SHA string `json:"sha"`
+			}{SHA: targetSHA}},
+			{Name: "v4.1.0", Commit: struct {
+				SHA string `json:"sha"`
+			}{SHA: targetSHA}},
+			{Name: "v3.6.0", Commit: struct {
+				SHA string `json:"sha"`
+			}{SHA: otherSHA}},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(tags)
+	})
+
+	c, srv := newTestClient(mux)
+	defer srv.Close()
+
+	got, err := c.FindTagsForCommit("owner", "repo", targetSHA)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 matching tags, got %d: %v", len(got), got)
+	}
+	if got[0] != "v4.1.1" || got[1] != "v4.1.0" {
+		t.Errorf("got %v, want [v4.1.1 v4.1.0]", got)
+	}
+}
+
+// TestFindTagsForCommit_NoMatch verifies that FindTagsForCommit returns an
+// empty slice when no tags point to the requested SHA.
+func TestFindTagsForCommit_NoMatch(t *testing.T) {
+	const targetSHA = "cccc000000000000000000000000000000000003"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/owner/repo/tags", func(w http.ResponseWriter, r *http.Request) {
+		tags := []struct {
+			Name   string `json:"name"`
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}{
+			{Name: "v1.0.0", Commit: struct {
+				SHA string `json:"sha"`
+			}{SHA: "dddd000000000000000000000000000000000004"}},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(tags)
+	})
+
+	c, srv := newTestClient(mux)
+	defer srv.Close()
+
+	got, err := c.FindTagsForCommit("owner", "repo", targetSHA)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("expected 0 matching tags, got %d: %v", len(got), got)
+	}
+}

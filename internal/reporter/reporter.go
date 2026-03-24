@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/smoioli/gha_sha_checker/internal/checker"
 )
@@ -31,15 +32,16 @@ func Report(w io.Writer, findings []checker.Finding, format Format) error {
 
 // jsonFinding is the JSON representation of a single finding.
 type jsonFinding struct {
-	Severity     string `json:"severity"`
-	Kind         string `json:"kind"`
-	Repo         string `json:"repo"`
-	WorkflowFile string `json:"workflow_file"`
-	Line         int    `json:"line"`
-	ActionOwner  string `json:"action_owner"`
-	ActionRepo   string `json:"action_repo"`
-	Ref          string `json:"ref"`
-	Message      string `json:"message"`
+	Severity     string   `json:"severity"`
+	Kind         string   `json:"kind"`
+	Repo         string   `json:"repo"`
+	WorkflowFile string   `json:"workflow_file"`
+	Line         int      `json:"line"`
+	ActionOwner  string   `json:"action_owner"`
+	ActionRepo   string   `json:"action_repo"`
+	Ref          string   `json:"ref"`
+	ActualTags   []string `json:"actual_tags,omitempty"`
+	Message      string   `json:"message"`
 }
 
 // jsonOutput is the top-level JSON envelope.
@@ -68,6 +70,7 @@ func reportJSON(w io.Writer, findings []checker.Finding) error {
 			ActionOwner:  f.ActionOwner,
 			ActionRepo:   f.ActionRepo,
 			Ref:          f.Ref,
+			ActualTags:   f.ActualTags,
 			Message:      f.Message,
 		})
 		switch f.Severity {
@@ -105,8 +108,16 @@ func reportText(w io.Writer, findings []checker.Finding) error {
 		}
 
 		level := f.Severity.String()
-		if _, err := fmt.Fprintf(w, "  [%s] %s:%d  %s\n",
+		if _, err := fmt.Fprintf(w, "  [%s] %s:%d  %s",
 			level, f.WorkflowFile, f.Line, f.Message); err != nil {
+			return err
+		}
+		if len(f.ActualTags) > 0 {
+			if _, err := fmt.Fprintf(w, " (SHA is tagged as: %s)", strings.Join(f.ActualTags, ", ")); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(w); err != nil {
 			return err
 		}
 
