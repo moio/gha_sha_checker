@@ -22,8 +22,12 @@ fmt:
 	@test -z "$$(git diff --name-only 2>/dev/null)" || \
 		(echo "error: gofmt produced changes; commit them first" && exit 1)
 
-## check: fmt + lint + test + build (run before every commit)
-check: fmt lint test build
+## vet: run go vet tool
+vet:
+	go vet
+
+## check: all possible static checks
+check: fmt vet lint test build
 
 ## clean: remove build artifacts
 clean:
