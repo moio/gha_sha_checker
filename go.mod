@@ -1,4 +1,4 @@
-module github.com/smoioli/gha_sha_checker
+module github.com/moio/gha_sha_checker
 
 go 1.25.1
 
