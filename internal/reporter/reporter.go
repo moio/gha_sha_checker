@@ -108,8 +108,12 @@ func reportText(w io.Writer, findings []checker.Finding) error {
 		}
 
 		level := f.Severity.String()
+		tag := level
+		if f.Kind == checker.KindOrphanedCommit {
+			tag = "CRITICAL"
+		}
 		if _, err := fmt.Fprintf(w, "  [%s] %s:%d  %s",
-			level, f.WorkflowFile, f.Line, f.Message); err != nil {
+			tag, f.WorkflowFile, f.Line, f.Message); err != nil {
 			return err
 		}
 		if f.Kind == checker.KindTagNotFound {

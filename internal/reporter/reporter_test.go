@@ -49,8 +49,8 @@ func TestReportText_Findings(t *testing.T) {
 	if !strings.Contains(out, "[warning]") {
 		t.Error("expected [warning] in output")
 	}
-	if !strings.Contains(out, "[error]") {
-		t.Error("expected [error] in output")
+	if !strings.Contains(out, "[CRITICAL]") {
+		t.Error("expected [CRITICAL] in output for orphaned commit")
 	}
 	if !strings.Contains(out, "ci.yml:10") {
 		t.Error("expected ci.yml:10 in output")

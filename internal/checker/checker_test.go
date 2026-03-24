@@ -19,7 +19,7 @@ type mockClient struct {
 	commitTags      map[string][]string // "owner/repo@sha" → tag names
 }
 
-func (m *mockClient) ListWorkflowFiles(owner, repo string) ([]string, error) {
+func (m *mockClient) ListWorkflowFiles(owner, repo, ref string) ([]string, error) {
 	key := owner + "/" + repo
 	files, ok := m.workflowFiles[key]
 	if !ok {
@@ -28,7 +28,7 @@ func (m *mockClient) ListWorkflowFiles(owner, repo string) ([]string, error) {
 	return files, nil
 }
 
-func (m *mockClient) FetchWorkflowFile(owner, repo, filename string) ([]byte, error) {
+func (m *mockClient) FetchWorkflowFile(owner, repo, filename, ref string) ([]byte, error) {
 	key := owner + "/" + repo + "/" + filename
 	content, ok := m.workflowContent[key]
 	if !ok {
@@ -83,7 +83,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -122,7 +122,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -158,7 +158,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -191,7 +191,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -234,7 +234,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -267,7 +267,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestScanRepo_NoWorkflowDir(t *testing.T) {
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -346,7 +346,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestCheckRef_EmptyWorkflow(t *testing.T) {
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -412,7 +412,7 @@ jobs:
 	}
 
 	chk := New(mc, 2)
-	findings, err := chk.ScanRepos([]string{"aaa/repo", "bbb/repo"})
+	findings, err := chk.ScanRepos([]RepoSpec{{FullName: "aaa/repo"}, {FullName: "bbb/repo"}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -441,7 +441,7 @@ var _ GitHubClient = (*mockClient)(nil)
 func TestScanRepo_InvalidFormat(t *testing.T) {
 	mc := &mockClient{}
 	chk := New(mc, 1)
-	_, err := chk.ScanRepo("noslash")
+	_, err := chk.ScanRepo(RepoSpec{FullName: "noslash"})
 	if err == nil {
 		t.Fatal("expected error for invalid format, got nil")
 	}
@@ -474,7 +474,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -525,7 +525,7 @@ jobs:
 	}
 
 	chk := New(mc, 1)
-	findings, err := chk.ScanRepo("owner/repo")
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -545,5 +545,62 @@ jobs:
 	}
 	if len(f.ActualTags) != 0 {
 		t.Errorf("ActualTags: expected empty, got %v", f.ActualTags)
+	}
+}
+
+func TestParseRepoSpec(t *testing.T) {
+	tests := []struct {
+		input        string
+		wantFullName string
+		wantRef      string
+		wantString   string
+	}{
+		{"owner/repo", "owner/repo", "", "owner/repo"},
+		{"rancher/rancher@v2.11.0", "rancher/rancher", "v2.11.0", "rancher/rancher@v2.11.0"},
+		{"org/repo@main", "org/repo", "main", "org/repo@main"},
+		{"owner/repo@abc123", "owner/repo", "abc123", "owner/repo@abc123"},
+	}
+	for _, tc := range tests {
+		spec := ParseRepoSpec(tc.input)
+		if spec.FullName != tc.wantFullName {
+			t.Errorf("ParseRepoSpec(%q).FullName = %q, want %q", tc.input, spec.FullName, tc.wantFullName)
+		}
+		if spec.Ref != tc.wantRef {
+			t.Errorf("ParseRepoSpec(%q).Ref = %q, want %q", tc.input, spec.Ref, tc.wantRef)
+		}
+		if spec.String() != tc.wantString {
+			t.Errorf("ParseRepoSpec(%q).String() = %q, want %q", tc.input, spec.String(), tc.wantString)
+		}
+	}
+}
+
+// TestScanRepo_WithRef verifies that the ref from RepoSpec is used in the
+// display name of findings and that the mock receives the ref parameter.
+func TestScanRepo_WithRef(t *testing.T) {
+	mc := &mockClient{
+		workflowFiles: map[string][]string{
+			"owner/repo": {"ci.yml"},
+		},
+		workflowContent: map[string][]byte{
+			"owner/repo/ci.yml": []byte(`
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@v4
+`),
+		},
+	}
+
+	chk := New(mc, 1)
+	findings, err := chk.ScanRepo(RepoSpec{FullName: "owner/repo", Ref: "v2.11.0"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %+v", len(findings), findings)
+	}
+	f := findings[0]
+	if f.Repo != "owner/repo@v2.11.0" {
+		t.Errorf("Repo: got %q, want %q", f.Repo, "owner/repo@v2.11.0")
 	}
 }

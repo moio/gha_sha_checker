@@ -73,12 +73,42 @@ type Finding struct {
 // GitHubClient is the interface the checker uses to call the GitHub API.
 // Using an interface allows easy mocking in tests.
 type GitHubClient interface {
-	ListWorkflowFiles(owner, repo string) ([]string, error)
-	FetchWorkflowFile(owner, repo, filename string) ([]byte, error)
+	// ListWorkflowFiles returns YAML filenames under .github/workflows/.
+	// When ref is non-empty the listing is fetched at that git ref instead of
+	// the repository's default branch.
+	ListWorkflowFiles(owner, repo, ref string) ([]string, error)
+	// FetchWorkflowFile returns the decoded content of a workflow file.
+	// When ref is non-empty the file is fetched at that git ref.
+	FetchWorkflowFile(owner, repo, filename, ref string) ([]byte, error)
 	ResolveTagToCommitSHA(owner, repo, tag string) (string, error)
 	IsCommitReachable(owner, repo, sha string) (bool, error)
 	// FindTagsForCommit returns tag names in the action repo that point to sha.
 	FindTagsForCommit(owner, repo, sha string) ([]string, error)
+}
+
+// RepoSpec identifies a repository to scan, optionally pinned to a specific
+// git ref (branch, tag, or SHA). When Ref is empty the repository's default
+// branch is used.
+type RepoSpec struct {
+	FullName string // "owner/repo"
+	Ref      string // optional git ref, e.g. "v2.11.0", "main", ""
+}
+
+// String returns "owner/repo" or "owner/repo@ref" when a ref is set.
+func (r RepoSpec) String() string {
+	if r.Ref == "" {
+		return r.FullName
+	}
+	return r.FullName + "@" + r.Ref
+}
+
+// ParseRepoSpec parses a string of the form "owner/repo" or "owner/repo@ref"
+// into a RepoSpec. The ref portion is optional.
+func ParseRepoSpec(s string) RepoSpec {
+	if idx := strings.LastIndex(s, "@"); idx > 0 {
+		return RepoSpec{FullName: s[:idx], Ref: s[idx+1:]}
+	}
+	return RepoSpec{FullName: s}
 }
 
 // Checker scans GitHub repositories for action security violations.
@@ -107,7 +137,8 @@ func New(client GitHubClient, workers int) *Checker {
 //
 //	✅  clean (reachable SHA, version matches)
 //	⚠️   pinned to a tag or branch instead of a SHA
-//	❌  orphaned commit or SHA/tag mismatch
+//	❌  SHA/tag mismatch or tag not found
+//	🚨  orphaned commit — likely supply-chain compromise
 //
 // Pass nil to disable logging (the default).
 func (c *Checker) SetLogger(w io.Writer) *Checker {
@@ -156,6 +187,9 @@ func (c *Checker) logRef(ref parser.ActionRef, findings []Finding) {
 			if f.Severity == SeverityError {
 				emoji = "❌"
 			}
+			if f.Kind == KindOrphanedCommit {
+				emoji = "🚨"
+			}
 			fmt.Fprintf(&sb, "  %s  %-28s  %s  — %s", emoji, loc, action, briefMessage(f))
 		}
 	}
@@ -196,34 +230,36 @@ func briefMessage(f Finding) string {
 		}
 		return "tag not found in repo"
 	case KindOrphanedCommit:
-		return "orphaned commit 🚨"
+		return "ORPHANED COMMIT — not reachable from any branch or tag, likely injected via fork"
 	default:
 		return f.Message
 	}
 }
 
-// ScanRepo scans a single repository (owner/repo format) and returns all
-// findings sorted by workflow file then line number.
-func (c *Checker) ScanRepo(ownerRepo string) ([]Finding, error) {
-	owner, repo, err := splitOwnerRepo(ownerRepo)
+// ScanRepo scans a single repository and returns all findings sorted by
+// workflow file then line number.
+func (c *Checker) ScanRepo(spec RepoSpec) ([]Finding, error) {
+	owner, repo, err := splitOwnerRepo(spec.FullName)
 	if err != nil {
 		return nil, err
 	}
 
-	files, err := c.client.ListWorkflowFiles(owner, repo)
+	displayName := spec.String()
+
+	files, err := c.client.ListWorkflowFiles(owner, repo, spec.Ref)
 	if err != nil {
 		if github.IsNotFound(err) {
 			// No .github/workflows directory — not an error, just no findings.
 			return nil, nil
 		}
-		return nil, fmt.Errorf("scan %s: list workflow files: %w", ownerRepo, err)
+		return nil, fmt.Errorf("scan %s: list workflow files: %w", displayName, err)
 	}
 
 	plural := "s"
 	if len(files) == 1 {
 		plural = ""
 	}
-	c.logLine(fmt.Sprintf("🔍 %s  (%d workflow file%s)", ownerRepo, len(files), plural))
+	c.logLine(fmt.Sprintf("🔍 %s  (%d workflow file%s)", displayName, len(files), plural))
 
 	type result struct {
 		findings []Finding
@@ -240,7 +276,7 @@ func (c *Checker) ScanRepo(ownerRepo string) ([]Finding, error) {
 		go func() {
 			defer wg.Done()
 			for filename := range jobs {
-				findings, err := c.scanWorkflowFile(owner, repo, filename)
+				findings, err := c.scanWorkflowFile(owner, repo, spec.Ref, displayName, filename)
 				results <- result{findings: findings, err: err}
 			}
 		}()
@@ -281,14 +317,14 @@ func (c *Checker) ScanRepo(ownerRepo string) ([]Finding, error) {
 
 // ScanRepos scans multiple repositories concurrently and returns all findings
 // sorted by repo → workflow file → line.
-func (c *Checker) ScanRepos(repos []string) ([]Finding, error) {
+func (c *Checker) ScanRepos(repos []RepoSpec) ([]Finding, error) {
 	type result struct {
 		repo     string
 		findings []Finding
 		err      error
 	}
 
-	jobs := make(chan string, len(repos))
+	jobs := make(chan RepoSpec, len(repos))
 	results := make(chan result, len(repos))
 
 	var wg sync.WaitGroup
@@ -298,7 +334,7 @@ func (c *Checker) ScanRepos(repos []string) ([]Finding, error) {
 			defer wg.Done()
 			for r := range jobs {
 				findings, err := c.ScanRepo(r)
-				results <- result{repo: r, findings: findings, err: err}
+				results <- result{repo: r.String(), findings: findings, err: err}
 			}
 		}()
 	}
@@ -336,17 +372,16 @@ func (c *Checker) ScanRepos(repos []string) ([]Finding, error) {
 }
 
 // scanWorkflowFile fetches, parses, and checks a single workflow file.
-func (c *Checker) scanWorkflowFile(owner, repo, filename string) ([]Finding, error) {
-	ownerRepo := owner + "/" + repo
-
-	content, err := c.client.FetchWorkflowFile(owner, repo, filename)
+// displayName is used in findings/logs (e.g. "owner/repo" or "owner/repo@ref").
+func (c *Checker) scanWorkflowFile(owner, repo, ref, displayName, filename string) ([]Finding, error) {
+	content, err := c.client.FetchWorkflowFile(owner, repo, filename, ref)
 	if err != nil {
-		return nil, fmt.Errorf("fetch workflow %s/%s: %w", ownerRepo, filename, err)
+		return nil, fmt.Errorf("fetch workflow %s/%s: %w", displayName, filename, err)
 	}
 
 	refs, err := parser.Parse(filename, content)
 	if err != nil {
-		return nil, fmt.Errorf("parse workflow %s/%s: %w", ownerRepo, filename, err)
+		return nil, fmt.Errorf("parse workflow %s/%s: %w", displayName, filename, err)
 	}
 
 	if len(refs) == 0 {
@@ -370,8 +405,8 @@ func (c *Checker) scanWorkflowFile(owner, repo, filename string) ([]Finding, err
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ref := range jobs {
-				findings, err := c.checkRef(ownerRepo, ref)
+			for actionRef := range jobs {
+				findings, err := c.checkRef(displayName, actionRef)
 				results <- refResult{findings: findings, err: err}
 			}
 		}()
@@ -399,7 +434,8 @@ func (c *Checker) scanWorkflowFile(owner, repo, filename string) ([]Finding, err
 }
 
 // checkRef runs the three checks on a single action reference.
-func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, error) {
+// displayName is used in finding messages (e.g. "owner/repo" or "owner/repo@ref").
+func (c *Checker) checkRef(displayName string, ref parser.ActionRef) ([]Finding, error) {
 	var findings []Finding
 
 	switch ref.RefType {
@@ -408,7 +444,7 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 		findings = append(findings, Finding{
 			Severity:     SeverityWarning,
 			Kind:         KindTagOnly,
-			Repo:         ownerRepo,
+			Repo:         displayName,
 			WorkflowFile: ref.WorkflowFile,
 			Line:         ref.Line,
 			ActionOwner:  ref.Owner,
@@ -441,7 +477,7 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 				findings = append(findings, Finding{
 					Severity:     SeverityError,
 					Kind:         KindTagNotFound,
-					Repo:         ownerRepo,
+					Repo:         displayName,
 					WorkflowFile: ref.WorkflowFile,
 					Line:         ref.Line,
 					ActionOwner:  ref.Owner,
@@ -454,7 +490,7 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 				findings = append(findings, Finding{
 					Severity:     SeverityError,
 					Kind:         KindVersionMismatch,
-					Repo:         ownerRepo,
+					Repo:         displayName,
 					WorkflowFile: ref.WorkflowFile,
 					Line:         ref.Line,
 					ActionOwner:  ref.Owner,
@@ -471,20 +507,26 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 		// Check 2: orphaned commit.
 		reachable, err := c.client.IsCommitReachable(ref.Owner, ref.Repo, ref.Ref)
 		if err != nil {
-			return nil, fmt.Errorf("check reachability %s/%s@%s: %w", ref.Owner, ref.Repo, ref.Ref, err)
+			// Return any findings already collected (e.g. version mismatch)
+			// together with the error so callers still see them.
+			return findings, fmt.Errorf("check reachability %s/%s@%s: %w", ref.Owner, ref.Repo, ref.Ref, err)
 		}
 		if !reachable {
 			findings = append(findings, Finding{
 				Severity:     SeverityError,
 				Kind:         KindOrphanedCommit,
-				Repo:         ownerRepo,
+				Repo:         displayName,
 				WorkflowFile: ref.WorkflowFile,
 				Line:         ref.Line,
 				ActionOwner:  ref.Owner,
 				ActionRepo:   ref.Repo,
 				Ref:          ref.Ref,
 				Message: fmt.Sprintf(
-					"action %s/%s@%s: commit is not reachable from any branch or tag — possible supply-chain attack",
+					"CRITICAL: action %s/%s@%s is an ORPHANED COMMIT — "+
+						"it does not belong to any branch or tag in the repository. "+
+						"This commit may have been injected via a fork and could indicate "+
+						"a supply-chain compromise (see https://github.com/%s/%s/commit/%s)",
+					ref.Owner, ref.Repo, ref.Ref,
 					ref.Owner, ref.Repo, ref.Ref,
 				),
 			})

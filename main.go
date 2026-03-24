@@ -21,7 +21,7 @@ func main() {
 
 func run() int {
 	var (
-		reposFlag = flag.String("repos", "", "comma-separated list of GitHub repos (owner/repo) or @file.txt")
+		reposFlag = flag.String("repos", "", "comma-separated list of GitHub repos (owner/repo[@ref]) or @file.txt")
 		token     = flag.String("token", "", "GitHub API token (default: GITHUB_TOKEN env var)")
 		format    = flag.String("format", "text", "output format: text, json")
 		workers   = flag.Int("workers", 5, "number of concurrent workers")
@@ -29,9 +29,11 @@ func run() int {
 	)
 
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `Usage: gha_sha_checker --repos owner/repo[,owner/repo2,...] [flags]
+		fmt.Fprintf(os.Stderr, `Usage: gha_sha_checker --repos owner/repo[@ref][,...] [flags]
 
 Scans GitHub repositories for GitHub Actions security best-practice violations.
+Each repo may include an optional @ref suffix to scan a specific branch, tag,
+or commit (e.g. owner/repo@v2.11.0). Without a ref the default branch is used.
 
 Flags:
 `)
@@ -39,7 +41,8 @@ Flags:
 		fmt.Fprintf(os.Stderr, `
 Examples:
   gha_sha_checker --repos actions/checkout
-  gha_sha_checker --repos owner/repo1,owner/repo2 --format json
+  gha_sha_checker --repos rancher/rancher@v2.11.0
+  gha_sha_checker --repos owner/repo1,owner/repo2@main --format json
   gha_sha_checker --repos @repos.txt --token ghp_...
 
 Exit codes:
@@ -117,22 +120,33 @@ Exit codes:
 // parseRepos parses the --repos flag value:
 //   - "@file.txt" → read one repo per line from file
 //   - "owner/repo1,owner/repo2" → split on commas
-func parseRepos(input string) ([]string, error) {
+//
+// Each entry may include an optional @ref suffix (e.g. "owner/repo@v2.11.0").
+func parseRepos(input string) ([]checker.RepoSpec, error) {
 	input = strings.TrimSpace(input)
 
+	var raw []string
 	if strings.HasPrefix(input, "@") {
 		filename := input[1:]
-		return readReposFile(filename)
-	}
-
-	var repos []string
-	for _, r := range strings.Split(input, ",") {
-		r = strings.TrimSpace(r)
-		if r != "" {
-			repos = append(repos, r)
+		lines, err := readReposFile(filename)
+		if err != nil {
+			return nil, err
+		}
+		raw = lines
+	} else {
+		for _, r := range strings.Split(input, ",") {
+			r = strings.TrimSpace(r)
+			if r != "" {
+				raw = append(raw, r)
+			}
 		}
 	}
-	return repos, nil
+
+	specs := make([]checker.RepoSpec, 0, len(raw))
+	for _, r := range raw {
+		specs = append(specs, checker.ParseRepoSpec(r))
+	}
+	return specs, nil
 }
 
 // readReposFile reads a file of repo names, one per line. Lines starting with

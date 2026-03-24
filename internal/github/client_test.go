@@ -36,7 +36,7 @@ func TestListWorkflowFiles(t *testing.T) {
 	c, srv := newTestClient(mux)
 	defer srv.Close()
 
-	got, err := c.ListWorkflowFiles("owner", "repo")
+	got, err := c.ListWorkflowFiles("owner", "repo", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestFetchWorkflowFile(t *testing.T) {
 	c, srv := newTestClient(mux)
 	defer srv.Close()
 
-	got, err := c.FetchWorkflowFile("owner", "repo", "ci.yml")
+	got, err := c.FetchWorkflowFile("owner", "repo", "ci.yml", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -162,7 +162,8 @@ func TestIsCommitReachable_ReachableViaBranch(t *testing.T) {
 		writeJSON(w, refs)
 	})
 	mux.HandleFunc("/repos/owner/repo/compare/"+sha+"..."+branchTip, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, compareResponse{Status: "behind", AheadBy: 0, BehindBy: 5})
+		// sha (base) is an ancestor of branchTip (head) → head is "ahead"
+		writeJSON(w, compareResponse{Status: "ahead", AheadBy: 5, BehindBy: 0})
 	})
 	// tags returns empty
 	mux.HandleFunc("/repos/owner/repo/tags", func(w http.ResponseWriter, r *http.Request) {
@@ -202,8 +203,9 @@ func TestIsCommitReachable_OrphanedCommit(t *testing.T) {
 		writeJSON(w, refs)
 	})
 	mux.HandleFunc("/repos/owner/repo/compare/"+sha+"..."+branchTip, func(w http.ResponseWriter, r *http.Request) {
-		// sha is ahead of branchTip — means sha is NOT an ancestor of branchTip
-		writeJSON(w, compareResponse{Status: "ahead", AheadBy: 3, BehindBy: 0})
+		// Orphaned commit from a fork: histories diverged, sha is not an
+		// ancestor of branchTip.
+		writeJSON(w, compareResponse{Status: "diverged", AheadBy: 1, BehindBy: 3})
 	})
 	mux.HandleFunc("/repos/owner/repo/tags", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, []interface{}{})
@@ -269,7 +271,7 @@ func TestAPIError_NotFound(t *testing.T) {
 	c, srv := newTestClient(mux)
 	defer srv.Close()
 
-	_, err := c.ListWorkflowFiles("owner", "repo")
+	_, err := c.ListWorkflowFiles("owner", "repo", "")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -307,7 +309,7 @@ func TestFetchWorkflowFile_NewlineInBase64(t *testing.T) {
 	c, srv := newTestClient(mux)
 	defer srv.Close()
 
-	got, err := c.FetchWorkflowFile("owner", "repo", "ci.yml")
+	got, err := c.FetchWorkflowFile("owner", "repo", "ci.yml", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -389,5 +391,64 @@ func TestFindTagsForCommit_NoMatch(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("expected 0 matching tags, got %d: %v", len(got), got)
+	}
+}
+
+// TestListWorkflowFiles_WithRef verifies that a non-empty ref is passed as a
+// query parameter to the GitHub Contents API.
+func TestListWorkflowFiles_WithRef(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/owner/repo/contents/.github/workflows", func(w http.ResponseWriter, r *http.Request) {
+		gotRef := r.URL.Query().Get("ref")
+		if gotRef != "v2.11.0" {
+			t.Errorf("expected ref=v2.11.0, got %q", gotRef)
+		}
+		items := []contentItem{
+			{Name: "ci.yml", Type: "file"},
+		}
+		writeJSON(w, items)
+	})
+
+	c, srv := newTestClient(mux)
+	defer srv.Close()
+
+	got, err := c.ListWorkflowFiles("owner", "repo", "v2.11.0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 1 || got[0] != "ci.yml" {
+		t.Errorf("got %v, want [ci.yml]", got)
+	}
+}
+
+// TestFetchWorkflowFile_WithRef verifies that a non-empty ref is passed as a
+// query parameter when fetching a workflow file.
+func TestFetchWorkflowFile_WithRef(t *testing.T) {
+	content := "on: push\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(content))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/owner/repo/contents/.github/workflows/ci.yml", func(w http.ResponseWriter, r *http.Request) {
+		gotRef := r.URL.Query().Get("ref")
+		if gotRef != "v2.11.0" {
+			t.Errorf("expected ref=v2.11.0, got %q", gotRef)
+		}
+		writeJSON(w, contentItem{
+			Name:     "ci.yml",
+			Type:     "file",
+			Encoding: "base64",
+			Content:  encoded,
+		})
+	})
+
+	c, srv := newTestClient(mux)
+	defer srv.Close()
+
+	got, err := c.FetchWorkflowFile("owner", "repo", "ci.yml", "v2.11.0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if string(got) != content {
+		t.Errorf("got %q, want %q", string(got), content)
 	}
 }

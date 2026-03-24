@@ -81,9 +81,13 @@ type compareResponse struct {
 }
 
 // ListWorkflowFiles returns the names of YAML files in .github/workflows/ for
-// the given repo (owner/repo format).
-func (c *Client) ListWorkflowFiles(owner, repo string) ([]string, error) {
+// the given repo. When ref is non-empty the listing is fetched at that git ref
+// instead of the repository's default branch.
+func (c *Client) ListWorkflowFiles(owner, repo, ref string) ([]string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/contents/.github/workflows", c.baseURL, owner, repo)
+	if ref != "" {
+		url += "?ref=" + ref
+	}
 	body, err := c.get(url)
 	if err != nil {
 		return nil, err
@@ -107,8 +111,12 @@ func (c *Client) ListWorkflowFiles(owner, repo string) ([]string, error) {
 }
 
 // FetchWorkflowFile fetches and decodes the content of a workflow file.
-func (c *Client) FetchWorkflowFile(owner, repo, filename string) ([]byte, error) {
+// When ref is non-empty the file is fetched at that git ref.
+func (c *Client) FetchWorkflowFile(owner, repo, filename, ref string) ([]byte, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/contents/.github/workflows/%s", c.baseURL, owner, repo, filename)
+	if ref != "" {
+		url += "?ref=" + ref
+	}
 	body, err := c.get(url)
 	if err != nil {
 		return nil, err
@@ -334,9 +342,12 @@ func (c *Client) isAncestor(owner, repo, base, head string) (bool, error) {
 		return false, fmt.Errorf("compare %s/%s %s...%s: %w", owner, repo, base, head, err)
 	}
 
-	// If base is an ancestor of head: status is "behind" or "identical"
-	// (head is ahead of base, or they're the same).
-	return cmp.Status == "identical" || cmp.Status == "behind", nil
+	// GitHub's compare API status field describes the HEAD ref relative to BASE:
+	//   "ahead"     — head is ahead of base → base is an ancestor of head ✓
+	//   "behind"    — head is behind base  → base is a descendant of head ✗
+	//   "diverged"  — both have unique commits ✗
+	//   "identical" — same commit ✓
+	return cmp.Status == "identical" || cmp.Status == "ahead", nil
 }
 
 // get performs a GET request to url, handling auth, rate-limit awareness and
