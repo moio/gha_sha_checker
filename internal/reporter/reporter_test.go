@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smoioli/gha_sha_checker/internal/checker"
+	"github.com/moio/gha_sha_checker/internal/checker"
 )
 
 func sampleFindings() []checker.Finding {

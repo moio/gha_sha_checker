@@ -73,7 +73,7 @@ private repos. Accept via `GITHUB_TOKEN` env var or `--token` flag.
 
 ### Phase 1 — Project Scaffolding
 
-- [x] `go.mod` with module path `github.com/smoioli/gha_sha_checker`
+- [x] `go.mod` with module path `github.com/moio/gha_sha_checker`
 - [x] `AGENTS.md` with project conventions
 - [x] `Makefile` with targets: `build`, `test`, `lint`, `fmt`, `check` (all of the above)
 - [x] Stub `main.go` that parses flags and exits

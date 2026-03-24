@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/smoioli/gha_sha_checker/internal/github"
-	"github.com/smoioli/gha_sha_checker/internal/parser"
+	"github.com/moio/gha_sha_checker/internal/github"
+	"github.com/moio/gha_sha_checker/internal/parser"
 )
 
 // Severity represents the level of a finding.

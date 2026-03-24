@@ -10,9 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/smoioli/gha_sha_checker/internal/checker"
-	"github.com/smoioli/gha_sha_checker/internal/github"
-	"github.com/smoioli/gha_sha_checker/internal/reporter"
+	"github.com/moio/gha_sha_checker/internal/checker"
+	"github.com/moio/gha_sha_checker/internal/github"
+	"github.com/moio/gha_sha_checker/internal/reporter"
 )
 
 func main() {

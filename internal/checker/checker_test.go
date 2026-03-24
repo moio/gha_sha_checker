@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/smoioli/gha_sha_checker/internal/github"
+	"github.com/moio/gha_sha_checker/internal/github"
 )
 
 // mockClient is a test double for GitHubClient.

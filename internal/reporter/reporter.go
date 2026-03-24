@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/smoioli/gha_sha_checker/internal/checker"
+	"github.com/moio/gha_sha_checker/internal/checker"
 )
 
 // Format is the output format requested by the user.
