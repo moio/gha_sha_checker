@@ -5,7 +5,7 @@
 Before every commit, the following must pass:
 
 ```
-gofmt -w . && go vet && golangci-lint run ./... && go test ./... && go build -o gha_sha_checker .
+gofmt -w . && go mod tidy && go vet && golangci-lint run ./... && go test ./... && go build -o gha_sha_checker .
 ```
 
 ## Dependencies

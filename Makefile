@@ -26,12 +26,16 @@ fmt:
 	fi
 	gofmt -w .
 
+## tidy: tidy and verify go modules
+tidy:
+	go mod tidy
+
 ## vet: run go vet tool
 vet:
 	go vet
 
 ## check: all possible static checks
-check: fmt vet lint test build
+check: fmt tidy vet lint test build
 
 ## clean: remove build artifacts
 clean:
