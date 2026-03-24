@@ -76,12 +76,10 @@ Exit codes:
 		return 2
 	}
 
-	if *verbose {
-		fmt.Fprintf(os.Stderr, "Scanning %d repo(s)...\n", len(repos))
-	}
+	_ = *verbose // reserved for future use
 
 	client := github.NewClient(*token)
-	chk := checker.New(client, *workers)
+	chk := checker.New(client, *workers).SetLogger(os.Stderr)
 
 	findings, err := chk.ScanRepos(repos)
 	if err != nil {

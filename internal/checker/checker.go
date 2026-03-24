@@ -3,7 +3,9 @@ package checker
 
 import (
 	"fmt"
+	"io"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/smoioli/gha_sha_checker/internal/github"
@@ -71,6 +73,8 @@ type GitHubClient interface {
 type Checker struct {
 	client  GitHubClient
 	workers int
+	logger  io.Writer
+	logMu   sync.Mutex
 }
 
 // New creates a Checker with the given GitHub client. workers controls the
@@ -83,6 +87,97 @@ func New(client GitHubClient, workers int) *Checker {
 	return &Checker{
 		client:  client,
 		workers: workers,
+	}
+}
+
+// SetLogger sets a writer for real-time progress output. Each action reference
+// checked produces one log line with an emoji indicating the result:
+//
+//	✅  clean (reachable SHA, version matches)
+//	⚠️   pinned to a tag or branch instead of a SHA
+//	❌  orphaned commit or SHA/tag mismatch
+//
+// Pass nil to disable logging (the default).
+func (c *Checker) SetLogger(w io.Writer) *Checker {
+	c.logger = w
+	return c
+}
+
+// logLine writes a single line atomically so concurrent goroutines don't
+// interleave their output.
+func (c *Checker) logLine(line string) {
+	if c.logger == nil {
+		return
+	}
+	c.logMu.Lock()
+	_, _ = fmt.Fprintln(c.logger, line)
+	c.logMu.Unlock()
+}
+
+// logRef emits a single log line for a checked action reference. If findings
+// is empty the reference is clean (✅). Otherwise each finding gets its own
+// ⚠️/❌ line, all written atomically as one block.
+func (c *Checker) logRef(ref parser.ActionRef, findings []Finding) {
+	if c.logger == nil {
+		return
+	}
+
+	action := ref.Owner + "/" + ref.Repo + "@" + shortSHA(ref.Ref)
+	if ref.VersionComment != "" {
+		action += " (" + ref.VersionComment + ")"
+	}
+	loc := fmt.Sprintf("%s:%d", ref.WorkflowFile, ref.Line)
+
+	var sb strings.Builder
+	if len(findings) == 0 {
+		detail := "reachable"
+		if ref.RefType == parser.RefTypeSHA && ref.VersionComment != "" {
+			detail = "version OK · reachable"
+		}
+		fmt.Fprintf(&sb, "  ✅  %-28s  %s  — %s", loc, action, detail)
+	} else {
+		for i, f := range findings {
+			if i > 0 {
+				sb.WriteByte('\n')
+			}
+			emoji := "⚠️ "
+			if f.Severity == SeverityError {
+				emoji = "❌"
+			}
+			fmt.Fprintf(&sb, "  %s  %-28s  %s  — %s", emoji, loc, action, briefMessage(f))
+		}
+	}
+
+	c.logMu.Lock()
+	_, _ = fmt.Fprintln(c.logger, sb.String())
+	c.logMu.Unlock()
+}
+
+// shortSHA abbreviates a 40-char hex SHA to "abc123456789..." for readability.
+// Non-SHA refs (tags, branches) are returned unchanged.
+func shortSHA(ref string) string {
+	if len(ref) != 40 {
+		return ref
+	}
+	for _, ch := range ref {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
+			return ref
+		}
+	}
+	return ref[:12] + "..."
+}
+
+// briefMessage returns a concise description of a finding for log output.
+func briefMessage(f Finding) string {
+	switch f.Kind {
+	case KindTagOnly:
+		return "pinned to " + f.Ref + " (not a SHA)"
+	case KindVersionMismatch:
+		return "SHA/tag mismatch"
+	case KindOrphanedCommit:
+		return "orphaned commit 🚨"
+	default:
+		return f.Message
 	}
 }
 
@@ -102,6 +197,12 @@ func (c *Checker) ScanRepo(ownerRepo string) ([]Finding, error) {
 		}
 		return nil, fmt.Errorf("scan %s: list workflow files: %w", ownerRepo, err)
 	}
+
+	plural := "s"
+	if len(files) == 1 {
+		plural = ""
+	}
+	c.logLine(fmt.Sprintf("🔍 %s  (%d workflow file%s)", ownerRepo, len(files), plural))
 
 	type result struct {
 		findings []Finding
@@ -227,6 +328,10 @@ func (c *Checker) scanWorkflowFile(owner, repo, filename string) ([]Finding, err
 		return nil, fmt.Errorf("parse workflow %s/%s: %w", ownerRepo, filename, err)
 	}
 
+	if len(refs) == 0 {
+		return nil, nil
+	}
+
 	// Check each ref — use bounded concurrency within this file too.
 	type refResult struct {
 		findings []Finding
@@ -293,6 +398,7 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 				ref.Owner, ref.Repo, ref.RefType, ref.Ref,
 			),
 		})
+		c.logRef(ref, findings)
 		return findings, nil
 
 	case parser.RefTypeSHA:
@@ -357,6 +463,8 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 				),
 			})
 		}
+
+		c.logRef(ref, findings)
 	}
 
 	return findings, nil
