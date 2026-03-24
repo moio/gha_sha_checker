@@ -16,11 +16,15 @@ test:
 lint:
 	golangci-lint run ./...
 
-## fmt: format source code and check for diffs
+## fmt: format source code and fail if any file needed reformatting
 fmt:
+	@unformatted=$$(gofmt -l .); \
+	if [ -n "$$unformatted" ]; then \
+		echo "error: the following files need gofmt:"; \
+		echo "$$unformatted"; \
+		exit 1; \
+	fi
 	gofmt -w .
-	@test -z "$$(git diff --name-only 2>/dev/null)" || \
-		(echo "error: gofmt produced changes; commit them first" && exit 1)
 
 ## vet: run go vet tool
 vet:
