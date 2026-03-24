@@ -112,9 +112,15 @@ func reportText(w io.Writer, findings []checker.Finding) error {
 			level, f.WorkflowFile, f.Line, f.Message); err != nil {
 			return err
 		}
-		if len(f.ActualTags) > 0 {
-			if _, err := fmt.Fprintf(w, " (SHA is tagged as: %s)", strings.Join(f.ActualTags, ", ")); err != nil {
-				return err
+		if f.Kind == checker.KindTagNotFound {
+			if len(f.ActualTags) > 0 {
+				if _, err := fmt.Fprintf(w, " (SHA is tagged as: %s)", strings.Join(f.ActualTags, ", ")); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprint(w, " (SHA has no known tags)"); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := fmt.Fprintln(w); err != nil {

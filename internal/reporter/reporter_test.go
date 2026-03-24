@@ -192,7 +192,7 @@ func TestReportJSON_ActualTags(t *testing.T) {
 			ActionRepo:   "checkout",
 			Ref:          "aaaa000000000000000000000000000000000001",
 			ActualTags:   []string{"v4.1.1", "v4.1.0"},
-			Message:      `action actions/checkout: version tag "v4" not found in repo; SHA is tagged as v4.1.1, v4.1.0`,
+			Message:      `action actions/checkout: version tag "v4" not found in repo`,
 		},
 	}
 
@@ -235,7 +235,7 @@ func TestReportText_ActualTags(t *testing.T) {
 			ActionRepo:   "checkout",
 			Ref:          "aaaa000000000000000000000000000000000001",
 			ActualTags:   []string{"v4.1.1", "v4.1.0"},
-			Message:      `action actions/checkout: version tag "v4" not found in repo; SHA is tagged as v4.1.1, v4.1.0`,
+			Message:      `action actions/checkout: version tag "v4" not found in repo`,
 		},
 	}
 

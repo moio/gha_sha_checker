@@ -434,18 +434,10 @@ func (c *Checker) checkRef(ownerRepo string, ref parser.ActionRef) ([]Finding, e
 				// Look up what tags (if any) the SHA actually has so the user can
 				// tell whether this is a stale comment or something more suspicious.
 				actualTags, _ := c.client.FindTagsForCommit(ref.Owner, ref.Repo, ref.Ref)
-				var msg string
-				if len(actualTags) > 0 {
-					msg = fmt.Sprintf(
-						"action %s/%s: version tag %q not found in repo; SHA is tagged as %s",
-						ref.Owner, ref.Repo, ref.VersionComment, strings.Join(actualTags, ", "),
-					)
-				} else {
-					msg = fmt.Sprintf(
-						"action %s/%s: version tag %q not found in repo and SHA has no known tags",
-						ref.Owner, ref.Repo, ref.VersionComment,
-					)
-				}
+				msg := fmt.Sprintf(
+					"action %s/%s: version tag %q not found in repo",
+					ref.Owner, ref.Repo, ref.VersionComment,
+				)
 				findings = append(findings, Finding{
 					Severity:     SeverityError,
 					Kind:         KindTagNotFound,
